@@ -17,8 +17,11 @@ const PROGRESS_STORAGE_KEY = "skyward-run-progress-v1";
 const DIVE_ANGLE = 0.34;
 const STEER_SPEED = 260;
 const LANDED_REFUEL_PER_SECOND = 6;
-const MAX_SAFE_LANDING_SPEED = 75;
-const MAX_SAFE_LANDING_ANGLE = 0.22;
+const GEAR_ANIMATION_SECONDS = 0.42;
+const ROLLOUT_DECELERATION = 60;
+const ROLLOUT_STOP_SPEED = 1;
+const MAX_SAFE_LANDING_SPEED = 32;
+const MAX_SAFE_LANDING_ANGLE = 0.12;
 const randomBetween = (min, max) => min + Math.random() * (max - min);
 
 function loadProgress() {
@@ -100,28 +103,38 @@ function drawCloud(ctx, cloud) {
   ctx.restore();
 }
 
-function drawPlane(ctx, plane, sprite, landingGearDown) {
+function drawPlane(ctx, plane, sprite, gearPosition) {
   if (!sprite.complete || sprite.naturalWidth === 0) return;
   ctx.save();
   ctx.translate(plane.x, plane.y);
   ctx.rotate(plane.angle);
   ctx.drawImage(sprite, -127, -117.5, 260, 280);
-  if (landingGearDown) {
+  if (gearPosition > 0) {
+    const gearLegs = [
+      { pivotX: -15, pivotY: 24, deltaX: -3, deltaY: 16, wheelDrop: 3, stowedAngle: -0.4 },
+      { pivotX: 45, pivotY: 20, deltaX: 4, deltaY: 18, wheelDrop: 5, stowedAngle: 0.1 },
+    ];
+    ctx.save();
+    ctx.globalAlpha = gearPosition;
     ctx.strokeStyle = "#59636a";
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(-15, 24);
-    ctx.lineTo(-18, 40);
-    ctx.moveTo(45, 20);
-    ctx.lineTo(49, 38);
-    ctx.stroke();
     ctx.fillStyle = "#263640";
-    for (const wheelX of [-18, 49]) {
+    for (const leg of gearLegs) {
+      const length = Math.hypot(leg.deltaX, leg.deltaY);
+      const deployedAngle = Math.atan2(leg.deltaY, leg.deltaX);
+      const angle = leg.stowedAngle + (deployedAngle - leg.stowedAngle) * gearPosition;
+      const wheelX = leg.pivotX + Math.cos(angle) * length;
+      const wheelY = leg.pivotY + Math.sin(angle) * length + leg.wheelDrop;
       ctx.beginPath();
-      ctx.ellipse(wheelX, 43, 5, 7, 0, 0, Math.PI * 2);
+      ctx.moveTo(leg.pivotX, leg.pivotY);
+      ctx.lineTo(wheelX, wheelY - leg.wheelDrop);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(wheelX, wheelY, 5, 7, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -303,7 +316,10 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
   let stalling = false;
   let stallElapsed = 0;
   let landingGearDown = false;
+  let gearPosition = 0;
   let landed = false;
+  let rollingOut = false;
+  let rolloutSpeed = 0;
   let takingOff = false;
   let takeoffElapsed = 0;
   let menuOpen = false;
@@ -362,7 +378,7 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
     if (crashed) {
       drawExplosion(ctx, explosionParticles, explosionElapsed);
     } else {
-      drawPlane(ctx, plane, planeSprite, landingGearDown);
+      drawPlane(ctx, plane, planeSprite, gearPosition);
     }
     drawGround(ctx, groundOffset);
     if (crashed) drawCrashMessage(ctx);
@@ -410,7 +426,10 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
     stalling = false;
     stallElapsed = 0;
     landingGearDown = false;
+    gearPosition = 0;
     landed = false;
+    rollingOut = false;
+    rolloutSpeed = 0;
     takingOff = false;
     takeoffElapsed = 0;
     fuel = fuelCapacity;
@@ -427,6 +446,24 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
     const dt = previousTimestamp === 0 ? 0 : Math.min((timestamp - previousTimestamp) / 1000, 0.04);
     previousTimestamp = timestamp;
 
+    if (!menuOpen) {
+      const targetGearPosition = landingGearDown ? 1 : 0;
+      const gearStep = dt / GEAR_ANIMATION_SECONDS;
+      gearPosition += Math.sign(targetGearPosition - gearPosition)
+        * Math.min(Math.abs(targetGearPosition - gearPosition), gearStep);
+    }
+
+    if (!crashed && rollingOut && !menuOpen) {
+      rolloutSpeed = Math.max(0, rolloutSpeed - ROLLOUT_DECELERATION * dt);
+      groundOffset = (groundOffset + rolloutSpeed * dt) % GROUND_PATTERN_WIDTH;
+      if (rolloutSpeed <= ROLLOUT_STOP_SPEED) {
+        rolloutSpeed = 0;
+        rollingOut = false;
+        landed = true;
+        updateMenuButtons();
+      }
+    }
+
     if (!crashed && landed) {
       const takeoffRequested = keys.has("ArrowUp") || keys.has("w");
       if (!menuOpen && enginesOn && fuel > 0 && takeoffRequested) {
@@ -441,7 +478,7 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
       }
     }
 
-    if (!crashed && !menuOpen && !landed) {
+    if (!crashed && !menuOpen && !landed && !rollingOut) {
       if (keys.has("ArrowUp") || keys.has("w")) {
         plane.angle = Math.max(-MAX_PITCH, plane.angle - 1.15 * dt);
       }
@@ -503,13 +540,15 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
       const groundContactOffset = verticalBounds.bottomOffset + (landingGearDown ? 10 : 0);
       if (plane.y + groundContactOffset >= GROUND_Y) {
         const safeTouchdown = landingGearDown
+          && gearPosition >= 0.95
           && !stalling
           && !diving
           && Math.abs(plane.angle) <= MAX_SAFE_LANDING_ANGLE
-          && verticalSpeed >= -8
+          && verticalSpeed >= 5
           && verticalSpeed <= MAX_SAFE_LANDING_SPEED;
         if (safeTouchdown) {
-          landed = true;
+          rollingOut = true;
+          rolloutSpeed = scrollSpeed;
           takingOff = false;
           takeoffElapsed = 0;
           enginesOn = false;
@@ -585,7 +624,7 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
 
     if (key === "g" && !event.repeat) {
       event.preventDefault();
-      if (!landed) landingGearDown = !landingGearDown;
+      if (!landed && !rollingOut) landingGearDown = !landingGearDown;
       return;
     }
 
