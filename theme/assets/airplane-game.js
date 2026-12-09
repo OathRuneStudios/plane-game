@@ -141,7 +141,7 @@ export function mount(canvas) {
   if (!ctx) throw new Error("Canvas 2D is not available in this browser.");
 
   const planeSprite = new Image();
-  planeSprite.src = "./_/theme/plane.png";
+  planeSprite.src = new URL("./plane.png", import.meta.url).href;
 
   const keys = new Set();
   const plane = { x: 262, y: HEIGHT * 0.49, angle: 0 };
