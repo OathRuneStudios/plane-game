@@ -159,7 +159,7 @@ function drawGround(ctx, offset) {
   }
 }
 
-function drawHud(ctx, enginesOn, fuel, fuelCapacity, coins, stalling, diving, landingGearDown, landed) {
+function drawHud(ctx, enginesOn, fuel, fuelCapacity, coins, stalling, diving, landingGearDown, landed, takingOff) {
   ctx.save();
   ctx.fillStyle = "rgba(17, 51, 73, 0.72)";
   ctx.fillRect(22, 20, 208, 58);
@@ -168,15 +168,21 @@ function drawHud(ctx, enginesOn, fuel, fuelCapacity, coins, stalling, diving, la
 
   ctx.fillStyle = landed ? "#8fe388" : landingGearDown ? "#ffe29a" : enginesOn ? "#fff2a8" : "#bceeff";
   ctx.font = "700 14px ui-sans-serif, system-ui, sans-serif";
-  const flightLabel = landed
-    ? fuel >= fuelCapacity ? "LANDED · READY" : "LANDED · REFUELING"
-    : landingGearDown ? "LANDING GEAR DOWN" : enginesOn ? "ENGINES ON" : "GLIDING · ENGINES OFF";
+  const flightLabel = takingOff
+    ? "TAKEOFF · CLIMBING"
+    : landed
+      ? enginesOn ? "ENGINES ON · READY" : fuel >= fuelCapacity ? "LANDED · READY" : "LANDED · REFUELING"
+      : landingGearDown ? "LANDING GEAR DOWN" : enginesOn ? "ENGINES ON" : "GLIDING · ENGINES OFF";
   ctx.fillText(flightLabel, 36, 44);
 
   ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
   ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText(landed ? "E: start engines · W/↑: take off" : "E: engines · G: landing gear", 36, 65);
+  ctx.fillText(
+    landed ? enginesOn ? "W/↑: TAKE OFF" : "E: START ENGINES" : "E: engines · G: landing gear",
+    36,
+    65,
+  );
   ctx.fillStyle = "#ffe29a";
   ctx.font = "700 13px ui-sans-serif, system-ui, sans-serif";
   ctx.fillText(`COINS: ${coins}`, WIDTH - 230, 43);
@@ -195,13 +201,14 @@ function drawHud(ctx, enginesOn, fuel, fuelCapacity, coins, stalling, diving, la
   ctx.fillStyle = fuelRatio > 0.5 ? "#8fe388" : fuelRatio > 0.2 ? "#ffd166" : "#ff786b";
   ctx.fillRect(WIDTH / 2 - 128, 50, 256 * fuelRatio, 10);
 
-  if (!landed && (stalling || diving || landingGearDown)) {
+  if (takingOff || (!landed && (stalling || diving || landingGearDown))) {
     ctx.textAlign = "center";
     ctx.fillStyle = stalling ? "#ff786b" : "#ffe29a";
     ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
-    const flightWarning = stalling
-      ? "STALL · LOWER THE NOSE TO RECOVER"
-      : diving ? "DIVE · PULL UP TO RECOVER" : "GEAR DOWN · LAND GENTLY TO REFUEL";
+    const flightWarning = takingOff
+      ? "TAKEOFF · CLIMBING"
+      : stalling ? "STALL · LOWER THE NOSE TO RECOVER"
+        : diving ? "DIVE · PULL UP TO RECOVER" : "GEAR DOWN · LAND GENTLY TO REFUEL";
     ctx.fillText(flightWarning, WIDTH / 2, 106);
   }
   ctx.restore();
@@ -297,6 +304,8 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
   let stallElapsed = 0;
   let landingGearDown = false;
   let landed = false;
+  let takingOff = false;
+  let takeoffElapsed = 0;
   let menuOpen = false;
   let groundOffset = 0;
   let explosionElapsed = 0;
@@ -367,6 +376,7 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
       plane.angle > DIVE_ANGLE && !stalling,
       landingGearDown,
       landed,
+      takingOff,
     );
     if (menuOpen) drawFlightMenu(ctx, crashed, fuel, fuelCapacity, coins);
   }
@@ -401,6 +411,8 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
     stallElapsed = 0;
     landingGearDown = false;
     landed = false;
+    takingOff = false;
+    takeoffElapsed = 0;
     fuel = fuelCapacity;
     crashed = false;
     explosionElapsed = 0;
@@ -420,6 +432,8 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
       if (!menuOpen && enginesOn && fuel > 0 && takeoffRequested) {
         landed = false;
         landingGearDown = false;
+        takingOff = true;
+        takeoffElapsed = 0;
       } else {
         const previousFuel = fuel;
         fuel = Math.min(fuelCapacity, fuel + LANDED_REFUEL_PER_SECOND * dt);
@@ -473,10 +487,18 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
       const pitchLift = stalling ? 0 : enginesOn ? 230 : wingsPurchased ? 68 : 56;
       const diveForce = diving ? 65 : 0;
       const stallForce = stalling ? 155 : 0;
-      const verticalSpeed = Math.sin(plane.angle) * pitchLift + glideSink + diveForce + stallForce;
+      const takeoffForce = takingOff ? 150 * Math.max(0, 1 - takeoffElapsed / 0.8) : 0;
+      const verticalSpeed = Math.sin(plane.angle) * pitchLift + glideSink + diveForce + stallForce - takeoffForce;
       const nextY = plane.y + verticalSpeed * dt;
       const verticalBounds = planeVerticalBounds(plane.angle);
       plane.y = Math.max(verticalBounds.topClearance, nextY);
+      if (takingOff) {
+        takeoffElapsed += dt;
+        if (plane.y + verticalBounds.bottomOffset <= GROUND_Y - 35 || takeoffElapsed >= 1.2) {
+          takingOff = false;
+          takeoffElapsed = 0;
+        }
+      }
 
       const groundContactOffset = verticalBounds.bottomOffset + (landingGearDown ? 10 : 0);
       if (plane.y + groundContactOffset >= GROUND_Y) {
@@ -488,6 +510,8 @@ export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankB
           && verticalSpeed <= MAX_SAFE_LANDING_SPEED;
         if (safeTouchdown) {
           landed = true;
+          takingOff = false;
+          takeoffElapsed = 0;
           enginesOn = false;
           stalling = false;
           plane.angle = 0;
