@@ -4,18 +4,29 @@ const MAX_PITCH = Math.PI / 4;
 const BASE_SCROLL_SPEED = 150;
 const GROUND_HEIGHT = 82;
 const GROUND_Y = HEIGHT - GROUND_HEIGHT;
+const GROUND_PATTERN_WIDTH = 182;
+const GROUND_BLADE_SPACING = 26;
 const randomBetween = (min, max) => min + Math.random() * (max - min);
 
-function planeTopClearance(angle) {
-  const sin = Math.sin(angle);
-  const cos = Math.cos(angle);
-  return 130 * Math.abs(sin) + 140 * Math.abs(cos) - 3 * sin - 22.5 * cos;
-}
+// Local-space convex hull of the visible pixels in plane.png at its drawn size.
+const PLANE_VISIBLE_HULL = [
+  [-86, 21.5], [-56, -39.5], [-55, -41.5], [-51, -42.5], [-50, -42.5],
+  [59, 1.5], [66, 4.5], [73, 8.5], [76, 10.5], [77, 11.5], [84, 19.5],
+  [86, 22.5], [87, 25.5], [87, 26.5], [75, 38.5], [56, 43.5],
+  [-15, 43.5], [-84, 27.5], [-86, 26.5],
+];
 
-function planeBottomOffset(angle) {
+function planeVerticalBounds(angle) {
   const sin = Math.sin(angle);
   const cos = Math.cos(angle);
-  return 3 * sin + 22.5 * cos + 130 * Math.abs(sin) + 140 * Math.abs(cos);
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const [x, y] of PLANE_VISIBLE_HULL) {
+    const projectedY = x * sin + y * cos;
+    top = Math.min(top, projectedY);
+    bottom = Math.max(bottom, projectedY);
+  }
+  return { topClearance: -top, bottomOffset: bottom };
 }
 
 function createCloudLayer(count, minScale, maxScale, speedFactor, alpha) {
@@ -57,7 +68,7 @@ function drawPlane(ctx, plane, sprite) {
   ctx.restore();
 }
 
-function drawGround(ctx) {
+function drawGround(ctx, offset) {
   const ground = ctx.createLinearGradient(0, GROUND_Y, 0, HEIGHT);
   ground.addColorStop(0, "#75c957");
   ground.addColorStop(0.16, "#4d9848");
@@ -70,13 +81,23 @@ function drawGround(ctx) {
   ctx.fillRect(0, GROUND_Y, WIDTH, 5);
   ctx.strokeStyle = "rgba(225, 255, 172, 0.78)";
   ctx.lineWidth = 2;
-  for (let x = 10; x < WIDTH; x += 26) {
-    const bladeHeight = 3 + (x * 7) % 7;
+  const firstBlade = Math.floor(offset / GROUND_BLADE_SPACING);
+  for (let blade = firstBlade; ; blade += 1) {
+    const x = blade * GROUND_BLADE_SPACING - offset;
+    if (x > WIDTH) break;
+    const bladeHeight = 3 + (blade * 5) % 7;
     ctx.beginPath();
     ctx.moveTo(x, GROUND_Y + 7);
     ctx.lineTo(x + 2, GROUND_Y + 7 - bladeHeight);
     ctx.lineTo(x + 5, GROUND_Y + 7);
     ctx.stroke();
+  }
+
+  const soilOffset = offset % 91;
+  ctx.fillStyle = "rgba(49, 39, 28, 0.28)";
+  for (let x = -soilOffset; x < WIDTH + 91; x += 91) {
+    ctx.fillRect(x + 20, GROUND_Y + 38, 24, 2);
+    ctx.fillRect(x + 58, GROUND_Y + 57, 13, 2);
   }
 }
 
@@ -149,6 +170,7 @@ export function mount(canvas) {
   const nearerClouds = createCloudLayer(5, 0.9, 1.28, 0.48, 0.86);
   let enginesOn = true;
   let crashed = false;
+  let groundOffset = 0;
   let explosionElapsed = 0;
   let explosionParticles = { centerX: 0, centerY: 0, items: [] };
   let previousTimestamp = 0;
@@ -169,7 +191,7 @@ export function mount(canvas) {
     } else {
       drawPlane(ctx, plane, planeSprite);
     }
-    drawGround(ctx);
+    drawGround(ctx, groundOffset);
     if (crashed) drawCrashMessage(ctx);
     drawHud(ctx, enginesOn);
   }
@@ -221,13 +243,15 @@ export function mount(canvas) {
       }
 
       const scrollSpeed = BASE_SCROLL_SPEED * (enginesOn ? 1 : 0.62);
+      groundOffset = (groundOffset + scrollSpeed * dt) % GROUND_PATTERN_WIDTH;
       const glideSink = enginesOn ? 0 : 24;
       const verticalSpeed = Math.sin(plane.angle) * (enginesOn ? 230 : 135) + glideSink;
       const nextY = plane.y + verticalSpeed * dt;
-      plane.y = Math.max(planeTopClearance(plane.angle), nextY);
+      const verticalBounds = planeVerticalBounds(plane.angle);
+      plane.y = Math.max(verticalBounds.topClearance, nextY);
 
-      if (plane.y + planeBottomOffset(plane.angle) >= GROUND_Y) {
-        plane.y = GROUND_Y - planeBottomOffset(plane.angle);
+      if (plane.y + verticalBounds.bottomOffset >= GROUND_Y) {
+        plane.y = GROUND_Y - verticalBounds.bottomOffset;
         crash();
       }
 
