@@ -2,7 +2,7 @@
   <anvil-block slot="content">
     <section class="flight-game-wrap" aria-label="Skyward Run airplane game">
       <div class="flight-stage">
-        <canvas anvil:dom-node="game_canvas" class="flight-canvas" width="1200" height="675" tabindex="0" aria-label="Airplane game. Use W or Up to climb, S or Down to pitch down, and A or D to steer horizontally. Steep climbs can stall; lower the nose to recover. Pull up during dives. Press E to toggle engines and glide. Press M to open the menu for refueling and upgrades. Space or Enter restarts after a crash.">
+        <canvas anvil:dom-node="game_canvas" class="flight-canvas" width="1200" height="675" tabindex="0" aria-label="Airplane game. Use W or Up to climb, S or Down to pitch down, and A or D to steer horizontally. Steep climbs can stall; lower the nose to recover. Pull up during dives. Press G to lower or raise the landing gear. Make a gentle, level touchdown with the gear down to land and refuel slowly. On the ground, press E then W or Up to take off. Press M to open the menu for refueling and upgrades. Space or Enter restarts after a crash.">
           Your browser does not support HTML Canvas.
         </canvas>
         <button anvil:dom-node="refuel_button" anvil:on-dom:click="self._refuel_button_click" type="button" class="flight-menu-button flight-refuel-button" hidden>Refuel · 1 coin</button>
