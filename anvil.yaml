@@ -1,4 +1,4 @@
-allow_embedding: false
+allow_embedding: true
 name: plane game
 package_name: plane_game
 runtime_options:

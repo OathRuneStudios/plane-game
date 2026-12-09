@@ -381,6 +381,68 @@ textarea.anvil-text-area:disabled,
   box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.92);
 }
 
+.flight-menu-button {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  width: 43.3%;
+  height: 7.7%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 6px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #d8f1cc;
+  border-radius: 10px;
+  color: #17394a;
+  font: 800 clamp(8px, 1.33vw, 32px) ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(4, 28, 42, 0.3);
+}
+
+.flight-refuel-button {
+  top: 41.2%;
+  border-color: #d4f4ae;
+  background: #8fe388;
+}
+
+.flight-efficiency-button {
+  top: 51%;
+  border-color: #b7eafa;
+  background: #8bd6ed;
+}
+
+.flight-wings-button {
+  top: 60.7%;
+  border-color: #b7eafa;
+  background: #8bd6ed;
+}
+
+.flight-tank-button {
+  top: 70.5%;
+  border-color: #b7eafa;
+  background: #8bd6ed;
+}
+
+.flight-menu-button:hover:not(:disabled) {
+  background: #a5ee96;
+}
+
+.flight-menu-button:disabled {
+  opacity: 0.48;
+  filter: saturate(0.55);
+  cursor: not-allowed;
+}
+
+.flight-menu-button:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
+}
+
+.flight-menu-button[hidden] {
+  display: none;
+}
+
 .anvil-notification-title {
   display: block;
 }

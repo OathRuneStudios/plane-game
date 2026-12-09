@@ -18,7 +18,29 @@ class Form1(Form1Template):
     if self._game_module is None:
       self._game_module = anvil.js.import_from("./_/theme/airplane-game.js")
 
-    self._game = self._game_module.mount(self.dom_nodes["game_canvas"])
+    self._game = self._game_module.mount(
+      self.dom_nodes["game_canvas"],
+      self.dom_nodes["refuel_button"],
+      self.dom_nodes["efficiency_button"],
+      self.dom_nodes["wings_button"],
+      self.dom_nodes["tank_button"],
+    )
+
+  def _refuel_button_click(self, event):
+    if self._game is not None:
+      self._game.refuel()
+
+  def _efficiency_button_click(self, event):
+    if self._game is not None:
+      self._game.buyEfficiency()
+
+  def _wings_button_click(self, event):
+    if self._game is not None:
+      self._game.buyWings()
+
+  def _tank_button_click(self, event):
+    if self._game is not None:
+      self._game.buyTank()
 
   def _stop_game(self, **event_args):
     if self._game is not None:

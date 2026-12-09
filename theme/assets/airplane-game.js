@@ -6,7 +6,45 @@ const GROUND_HEIGHT = 82;
 const GROUND_Y = HEIGHT - GROUND_HEIGHT;
 const GROUND_PATTERN_WIDTH = 182;
 const GROUND_BLADE_SPACING = 26;
+const BASE_FUEL_CAPACITY = 100;
+const FUEL_USE_PER_SECOND = 5;
+const GAME_UNITS_PER_KM = 1000;
+const REFUEL_COST = 1;
+const ENGINE_EFFICIENCY_COST = 3;
+const HIGH_LIFT_WINGS_COST = 4;
+const EXTENDED_TANK_COST = 5;
+const PROGRESS_STORAGE_KEY = "skyward-run-progress-v1";
+const DIVE_ANGLE = 0.34;
+const STEER_SPEED = 260;
 const randomBetween = (min, max) => min + Math.random() * (max - min);
+
+function loadProgress() {
+  const storedProgress = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+  if (storedProgress === null) {
+    return { coins: 0, efficiencyPurchased: false, wingsPurchased: false, tankPurchased: false };
+  }
+
+  let progress;
+  try {
+    progress = JSON.parse(storedProgress);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return { coins: 0, efficiencyPurchased: false, wingsPurchased: false, tankPurchased: false };
+    }
+    throw error;
+  }
+
+  if (!progress || typeof progress !== "object" || Array.isArray(progress)) {
+    return { coins: 0, efficiencyPurchased: false, wingsPurchased: false, tankPurchased: false };
+  }
+
+  return {
+    coins: Number.isSafeInteger(progress.coins) && progress.coins >= 0 ? progress.coins : 0,
+    efficiencyPurchased: progress.efficiencyPurchased === true,
+    wingsPurchased: progress.wingsPurchased === true,
+    tankPurchased: progress.tankPurchased === true,
+  };
+}
 
 // Local-space convex hull of the visible pixels in plane.png at its drawn size.
 const PLANE_VISIBLE_HULL = [
@@ -101,10 +139,11 @@ function drawGround(ctx, offset) {
   }
 }
 
-function drawHud(ctx, enginesOn) {
+function drawHud(ctx, enginesOn, fuel, fuelCapacity, coins, stalling, diving) {
   ctx.save();
   ctx.fillStyle = "rgba(17, 51, 73, 0.72)";
   ctx.fillRect(22, 20, 208, 58);
+  ctx.fillRect(WIDTH / 2 - 145, 20, 290, 58);
   ctx.fillRect(WIDTH - 250, 20, 228, 58);
 
   ctx.fillStyle = enginesOn ? "#fff2a8" : "#bceeff";
@@ -113,8 +152,32 @@ function drawHud(ctx, enginesOn) {
 
   ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
   ctx.font = "13px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "left";
   ctx.fillText("E: toggle engines", 36, 65);
-  ctx.fillText("↑ / ↓  PITCH", WIDTH - 230, 55);
+  ctx.fillStyle = "#ffe29a";
+  ctx.font = "700 13px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText(`COINS: ${coins}`, WIDTH - 230, 43);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText("W/S · ↑/↓ PITCH   A/D STEER", WIDTH - 230, 65);
+
+  const fuelRatio = fuel / fuelCapacity;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.textAlign = "left";
+  ctx.fillText("FUEL", WIDTH / 2 - 128, 42);
+  ctx.textAlign = "right";
+  ctx.fillText(`${Math.ceil(fuelRatio * 100)}%`, WIDTH / 2 + 128, 42);
+  ctx.fillStyle = "rgba(4, 28, 42, 0.62)";
+  ctx.fillRect(WIDTH / 2 - 128, 50, 256, 10);
+  ctx.fillStyle = fuelRatio > 0.5 ? "#8fe388" : fuelRatio > 0.2 ? "#ffd166" : "#ff786b";
+  ctx.fillRect(WIDTH / 2 - 128, 50, 256 * fuelRatio, 10);
+
+  if (stalling || diving) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = stalling ? "#ff786b" : "#ffe29a";
+    ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText(stalling ? "STALL · LOWER THE NOSE TO RECOVER" : "DIVE · PULL UP TO RECOVER", WIDTH / 2, 106);
+  }
   ctx.restore();
 }
 
@@ -157,10 +220,36 @@ function drawCrashMessage(ctx) {
   ctx.restore();
 }
 
-export function mount(canvas) {
+function drawFlightMenu(ctx, crashed, fuel, fuelCapacity, coins) {
+  ctx.save();
+  ctx.fillStyle = "rgba(8, 29, 43, 0.62)";
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  ctx.fillStyle = "rgba(13, 38, 55, 0.96)";
+  ctx.fillRect(210, 32, 780, 610);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff5bc";
+  ctx.font = "800 34px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText("FLIGHT MENU", WIDTH / 2, 92);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "17px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText("↑ / ↓ Pitch    ·    E Engines    ·    M / Esc Resume", WIDTH / 2, 137);
+  ctx.font = "700 18px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText(`Coins: ${coins}    ·    Fuel: ${Math.ceil((fuel / fuelCapacity) * 100)}%`, WIDTH / 2, 178);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.84)";
+  ctx.font = "15px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText("Efficiency uses 25% less fuel    ·    Wings improve gliding    ·    Tank adds 50% capacity", WIDTH / 2, 215);
+  if (crashed) ctx.fillText("Space / Enter    Restart after a crash", WIDTH / 2, 548);
+  ctx.fillStyle = "#9de2f4";
+  ctx.font = "700 16px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText("M or Esc    Resume flight", WIDTH / 2, 590);
+  ctx.restore();
+}
+
+export function mount(canvas, refuelButton, efficiencyButton, wingsButton, tankButton) {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D is not available in this browser.");
 
+  const savedProgress = loadProgress();
   const planeSprite = new Image();
   planeSprite.src = new URL("./plane.png", import.meta.url).href;
 
@@ -169,13 +258,60 @@ export function mount(canvas) {
   const distantClouds = createCloudLayer(8, 0.58, 0.9, 0.22, 0.62);
   const nearerClouds = createCloudLayer(5, 0.9, 1.28, 0.48, 0.86);
   let enginesOn = true;
+  let fuelCapacity = BASE_FUEL_CAPACITY + (savedProgress.tankPurchased ? 50 : 0);
+  let fuel = fuelCapacity;
+  let distanceTravelled = 0;
+  let awardedKilometers = 0;
+  let coins = savedProgress.coins;
+  let efficiencyPurchased = savedProgress.efficiencyPurchased;
+  let wingsPurchased = savedProgress.wingsPurchased;
+  let tankPurchased = savedProgress.tankPurchased;
   let crashed = false;
+  let stalling = false;
+  let stallElapsed = 0;
+  let menuOpen = false;
   let groundOffset = 0;
   let explosionElapsed = 0;
   let explosionParticles = { centerX: 0, centerY: 0, items: [] };
   let previousTimestamp = 0;
   let animationFrame = 0;
   let destroyed = false;
+  const menuButtons = [refuelButton, efficiencyButton, wingsButton, tankButton];
+
+  function saveProgress() {
+    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify({
+      coins,
+      efficiencyPurchased,
+      wingsPurchased,
+      tankPurchased,
+    }));
+  }
+
+  function updateMenuButtons() {
+    refuelButton.textContent = `REFUEL · ${REFUEL_COST} COIN`;
+    refuelButton.disabled = coins < REFUEL_COST || fuel >= fuelCapacity;
+    efficiencyButton.textContent = efficiencyPurchased
+      ? "ENGINE EFFICIENCY · OWNED"
+      : `ENGINE EFFICIENCY · ${ENGINE_EFFICIENCY_COST} COINS`;
+    efficiencyButton.disabled = efficiencyPurchased || coins < ENGINE_EFFICIENCY_COST;
+    wingsButton.textContent = wingsPurchased
+      ? "HIGH-LIFT WINGS · OWNED"
+      : `HIGH-LIFT WINGS · ${HIGH_LIFT_WINGS_COST} COINS`;
+    wingsButton.disabled = wingsPurchased || coins < HIGH_LIFT_WINGS_COST;
+    tankButton.textContent = tankPurchased
+      ? "EXTENDED TANK · OWNED"
+      : `EXTENDED TANK · ${EXTENDED_TANK_COST} COINS`;
+    tankButton.disabled = tankPurchased || coins < EXTENDED_TANK_COST;
+  }
+
+  function setMenuOpen(open) {
+    menuOpen = open;
+    for (const button of menuButtons) button.hidden = !open;
+    if (open) updateMenuButtons();
+  }
+
+  for (const button of menuButtons) button.hidden = true;
+  updateMenuButtons();
 
   function draw() {
     const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
@@ -193,7 +329,8 @@ export function mount(canvas) {
     }
     drawGround(ctx, groundOffset);
     if (crashed) drawCrashMessage(ctx);
-    drawHud(ctx, enginesOn);
+    drawHud(ctx, enginesOn, fuel, fuelCapacity, coins, stalling, plane.angle > DIVE_ANGLE && !stalling);
+    if (menuOpen) drawFlightMenu(ctx, crashed, fuel, fuelCapacity, coins);
   }
 
   function crash() {
@@ -222,10 +359,14 @@ export function mount(canvas) {
     plane.y = HEIGHT * 0.49;
     plane.angle = 0;
     enginesOn = true;
+    stalling = false;
+    stallElapsed = 0;
+    fuel = fuelCapacity;
     crashed = false;
     explosionElapsed = 0;
     explosionParticles.items = [];
     keys.clear();
+    setMenuOpen(false);
     previousTimestamp = 0;
   }
 
@@ -234,18 +375,50 @@ export function mount(canvas) {
     const dt = previousTimestamp === 0 ? 0 : Math.min((timestamp - previousTimestamp) / 1000, 0.04);
     previousTimestamp = timestamp;
 
-    if (!crashed) {
-      if (keys.has("ArrowUp")) {
+    if (!crashed && !menuOpen) {
+      if (keys.has("ArrowUp") || keys.has("w")) {
         plane.angle = Math.max(-MAX_PITCH, plane.angle - 1.15 * dt);
       }
-      if (keys.has("ArrowDown")) {
+      if (keys.has("ArrowDown") || keys.has("s")) {
         plane.angle = Math.min(MAX_PITCH, plane.angle + 1.15 * dt);
       }
+      if (keys.has("a")) plane.x -= STEER_SPEED * dt;
+      if (keys.has("d")) plane.x += STEER_SPEED * dt;
+      plane.x = Math.max(90, Math.min(WIDTH - 90, plane.x));
 
-      const scrollSpeed = BASE_SCROLL_SPEED * (enginesOn ? 1 : 0.62);
+      const stallAngle = enginesOn ? -0.64 : wingsPurchased ? -0.54 : -0.4;
+      if (!stalling && plane.angle < stallAngle) {
+        stalling = true;
+        stallElapsed = 0;
+      }
+      if (stalling) {
+        stallElapsed += dt;
+        plane.angle = Math.min(MAX_PITCH, plane.angle + 1.6 * dt);
+        if (stallElapsed >= 0.65 && plane.angle > -0.18) stalling = false;
+      }
+
+      if (enginesOn) {
+        const fuelUse = FUEL_USE_PER_SECOND * (efficiencyPurchased ? 0.75 : 1);
+        fuel = Math.max(0, fuel - fuelUse * dt);
+        if (fuel === 0) enginesOn = false;
+      }
+
+      const diving = plane.angle > DIVE_ANGLE && !stalling;
+      const scrollSpeed = BASE_SCROLL_SPEED * (enginesOn ? 1 : 0.62) * (diving ? 1.3 : 1);
+      distanceTravelled += scrollSpeed * dt;
+      const kilometersFlown = Math.floor(distanceTravelled / GAME_UNITS_PER_KM);
+      if (kilometersFlown > awardedKilometers) {
+        coins += kilometersFlown - awardedKilometers;
+        awardedKilometers = kilometersFlown;
+        saveProgress();
+        updateMenuButtons();
+      }
       groundOffset = (groundOffset + scrollSpeed * dt) % GROUND_PATTERN_WIDTH;
-      const glideSink = enginesOn ? 0 : 24;
-      const verticalSpeed = Math.sin(plane.angle) * (enginesOn ? 230 : 135) + glideSink;
+      const glideSink = enginesOn ? 0 : wingsPurchased ? 33 : 37;
+      const pitchLift = stalling ? 0 : enginesOn ? 230 : wingsPurchased ? 68 : 56;
+      const diveForce = diving ? 65 : 0;
+      const stallForce = stalling ? 155 : 0;
+      const verticalSpeed = Math.sin(plane.angle) * pitchLift + glideSink + diveForce + stallForce;
       const nextY = plane.y + verticalSpeed * dt;
       const verticalBounds = planeVerticalBounds(plane.angle);
       plane.y = Math.max(verticalBounds.topClearance, nextY);
@@ -266,7 +439,7 @@ export function mount(canvas) {
       }
     }
 
-    if (crashed) {
+    if (crashed && !menuOpen) {
       explosionElapsed += dt;
       for (const particle of explosionParticles.items) {
         if (particle.life <= 0) continue;
@@ -283,6 +456,22 @@ export function mount(canvas) {
 
   function keyDown(event) {
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (key === "m" && !event.repeat) {
+      event.preventDefault();
+      setMenuOpen(!menuOpen);
+      keys.clear();
+      return;
+    }
+    if (menuOpen) {
+      if (key === "Escape") {
+        event.preventDefault();
+        setMenuOpen(false);
+      } else if (crashed && (key === " " || key === "enter")) {
+        event.preventDefault();
+        restart();
+      }
+      return;
+    }
     if (crashed) {
       if (key === " " || key === "enter") {
         event.preventDefault();
@@ -293,12 +482,12 @@ export function mount(canvas) {
 
     if (key === "e") {
       event.preventDefault();
-      if (!keys.has(key)) enginesOn = !enginesOn;
+      if (!keys.has(key)) enginesOn = !enginesOn && fuel > 0;
       keys.add(key);
       return;
     }
 
-    if (key !== "ArrowUp" && key !== "ArrowDown") return;
+    if (key !== "ArrowUp" && key !== "ArrowDown" && key !== "w" && key !== "a" && key !== "s" && key !== "d") return;
     event.preventDefault();
     keys.add(key);
   }
@@ -318,13 +507,56 @@ export function mount(canvas) {
   draw();
   animationFrame = window.requestAnimationFrame(frame);
 
+  function refuel() {
+    if (!menuOpen || coins < REFUEL_COST || fuel >= fuelCapacity) return;
+    coins -= REFUEL_COST;
+    fuel = fuelCapacity;
+    saveProgress();
+    updateMenuButtons();
+    draw();
+  }
+
+  function buyEfficiency() {
+    if (!menuOpen || efficiencyPurchased || coins < ENGINE_EFFICIENCY_COST) return;
+    coins -= ENGINE_EFFICIENCY_COST;
+    efficiencyPurchased = true;
+    saveProgress();
+    updateMenuButtons();
+    draw();
+  }
+
+  function buyWings() {
+    if (!menuOpen || wingsPurchased || coins < HIGH_LIFT_WINGS_COST) return;
+    coins -= HIGH_LIFT_WINGS_COST;
+    wingsPurchased = true;
+    saveProgress();
+    updateMenuButtons();
+    draw();
+  }
+
+  function buyTank() {
+    if (!menuOpen || tankPurchased || coins < EXTENDED_TANK_COST) return;
+    coins -= EXTENDED_TANK_COST;
+    tankPurchased = true;
+    fuelCapacity += 50;
+    fuel += 50;
+    saveProgress();
+    updateMenuButtons();
+    draw();
+  }
+
   return {
+    refuel,
+    buyEfficiency,
+    buyWings,
+    buyTank,
     destroy() {
       destroyed = true;
       window.cancelAnimationFrame(animationFrame);
       window.removeEventListener("keydown", keyDown);
       window.removeEventListener("keyup", keyUp);
       window.removeEventListener("blur", clearKeys);
+      for (const button of menuButtons) button.hidden = true;
       keys.clear();
     },
   };
